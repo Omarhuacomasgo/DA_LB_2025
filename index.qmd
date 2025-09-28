@@ -1,0 +1,32 @@
+---
+title: "Análisis del Latinobarómetro 2024-25"
+author: "Voto informado-2025"
+date: "today"
+lang: es
+execute:
+  warning: false
+  message: false
+  echo: false
+format:
+   html:
+     toc: true
+     code-fold: true
+     
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+knitr::opts_knit$set(
+  echo    = TRUE,        # muestra el código
+  warning = FALSE,       # no muestra advertencias
+  message = FALSE,       # no muestra mensajes
+  fig.width  = 8,        # ancho de las figuras
+  fig.height = 5,        # alto de las figuras
+  fig.align  = "center", # alinea las figuras al centro
+  dpi        = 600)      # resolución de las figuras
+  
+```
+```
+
