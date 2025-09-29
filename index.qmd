@@ -13,7 +13,6 @@ format:
      code-fold: true
      
 ---
-# Preparativos
 
 
 ```{r}
@@ -30,5 +29,806 @@ knitr::opts_knit$set(
   dpi        = 600)      # resolución de las figuras
   
 ```
+
+```{r, message = FALSE, results = 'hide'}
+#| label: paquetes
+# Paquetes
+
+library(pacman)
+pacman::p_load(tidyverse, readxl, janitor, lubridate, scales, ggplot2, gganimate, gifski, transformr, srvyr)
+
+
+#| label: import
+lb24_nm <- read_xlsx("D:\\OneDrive - Ridge point\\Bases de datos\\survey_data\\latinobarometro_datasets\\lb2024_imputed.xlsx")
+
+
+
+```
+
+```{r}
+
+#| label: import
+
+# Definición de funciones y escalas (estas no cambian)
+normaliza   <- function(x) {
+  x %>%
+    stringr::str_trim() %>% stringr::str_squish() %>%
+    stringi::stri_trans_general("Latin-ASCII") %>% stringr::str_to_lower()
+}
+niveles_ok  <- function(v, ref) all(stats::na.omit(v) %in% ref)
+
+unknown_cat <- c("^no sabe", "^no contesta", "^no aplicable", "^no preguntada", "^sin dato",
+                 "no menciona", "vota nulo", "ningun partido")
+
+ord_foursteps     <- c("ninguna", "poca", "algo", "mucha")
+cs_subjective_ord <- c("baja", "media baja", "media", "media alta", "alta")
+justice_ord       <- c("muy injusta", "injusta", "justa", "muy justa")
+ord_satis         <- c("nada satisfecho", "no muy satisfecho", "mas bien satisfecho", "muy satisfecho")
+ord_agree         <- c("muy en desacuerdo", "en desacuerdo", "de acuerdo", "muy de acuerdo")
+ord_interes       <- c("nada interesado", "poco interesado", "algo interesado", "muy interesado")
+educ_ord          <- c("analfabeto", "basica incompleta", "basica completa", "secundaria, media, tecnica incompleta",
+                     "secundaria, media, tecnica completa",  "superior incompleta",  "superior completa")
+```
+
+
+```{r}
+
+#| label: recode1
+
+# 2. Aplicación de la Recodificación (Código Adaptado)
+
+lb24_nm_recoded <- lb24_nm %>%
+  mutate(
+    # El cambio clave: iteramos sobre cada columna que sea de texto (character).
+    across(
+      .cols = where(is.character), # <-- CAMBIO 1: Operamos sobre texto, no factores.
+      .fns  = ~ {
+        # Normalizamos el texto. Ya no es necesario as.character(), porque .x ya lo es.
+        x_chr_norm <- .x %>% normaliza() # <-- CAMBIO 2: Simplificado.
+        # El resto de tu lógica para convertir a NA y verificar las escalas es perfecta y no necesita cambios.
+        x_chr_norm[stringr::str_detect(x_chr_norm, stringr::str_c(unknown_cat, collapse = "|"))] <- NA_character_
+        if (niveles_ok(x_chr_norm, ord_foursteps)) {
+          factor(x_chr_norm, levels = ord_foursteps, labels = str_to_sentence(ord_foursteps), ordered = TRUE)
+        } else if (niveles_ok(x_chr_norm, cs_subjective_ord)) {
+          factor(x_chr_norm, levels = cs_subjective_ord, labels = str_to_sentence(cs_subjective_ord), ordered = TRUE)
+        } else if (niveles_ok(x_chr_norm, justice_ord)) {
+          factor(x_chr_norm, levels = justice_ord, labels = str_to_sentence(justice_ord), ordered = TRUE)
+        } else if (niveles_ok(x_chr_norm, ord_satis)) {
+          factor(x_chr_norm, levels = ord_satis, labels = str_to_sentence(ord_satis), ordered = TRUE)
+        } else if (niveles_ok(x_chr_norm, ord_agree)) {
+          factor(x_chr_norm, levels = ord_agree, labels = str_to_sentence(ord_agree), ordered = TRUE)
+        } else if (niveles_ok(x_chr_norm, educ_ord)) {
+          factor(x_chr_norm, levels = educ_ord, labels = str_to_sentence(educ_ord), ordered = TRUE)
+        } else if (niveles_ok(x_chr_norm, ord_interes)) {
+          factor(x_chr_norm, levels = ord_interes, labels = str_to_sentence(ord_interes), ordered = TRUE)
+        } else {
+          # Si no es una escala ordinal, la convierte a factor simple
+          factor(str_to_sentence(x_chr_norm))
+        }
+      }
+    )
+  ) %>%
+  # Limpieza final de niveles no utilizados
+  mutate(across(where(is.factor), forcats::fct_drop))
+
+
+```
+
+# El Estado del apoyo a la democracia en el Perú (2024)
+
+Comprender de que manera se respalda desde la ciudadanía a la democracia es un es un desafío, pues su significado es abstracto y puede variar entre personas. Por esta razón, desde Voto Informado adoptamos un enfoque más preciso que, en lugar de indagar por la "democracia" en general, examinamos el respaldo ciudadano a sus componentes más concretos: los derechos e instituciones que la hacen funcionar. 
+
+Para ello, y con base en los datos del Latinobarómetro 2024, evaluamos el apoyo a nuestra democracia mediante dos dimensiones clave: 
+
+1. El respaldo a las instituciones electorales: Creemos que una verdadera cultura democrática se caracteriza por la tolernancia a la pluralidad de ideas.  analizamos el respaldo a principios esenciales como la libertad de expresión y de asociación, así como la elección popular de los gobernantes. 
+
+2. La segunda aborda las instituciones liberales, donde examinamos el apoyo a la igualdad de todos ante la ley.
+
+### Primera forma: Apoyo Institucional
+
+Esta tabla clasifica las variables según el tipo de institución democrática que evalúan.
+
+| Tipo de Apoyo | Variable | Descripción | Pregunta |
+| :--- | :--- | :--- |
+| A las instituciones electorales | `p22n` | Apoyo a la libertad de expresión | No puede haber democracia sin oposición (Grado de acuerdo)|
+| A las instituciones electorales | `p20st` | Apoyo a la libertad de asociación (partidos) |No puede haber democracia sin partidos políticos (Grado de acuerdo)|
+| A las instituciones electorales | `p18std` | Apoyo a la elección popular de gobernantes | Deberíamos deshacernos de las elecciones y del parlamento y dejar que los expertos tomaran las decisiones por la gente.|
+| A las instituciones liberales   | `p18stc` | Apoyo a la igualdad ante la ley | Está bien que el Presidente pase por encima de las leyes, el parlamento y/o las instituciones con el objeto de resolver los problemas
+
+### Segunda forma: Apoyo Específico y Difuso
+
+Esta tabla clasifica las variables según si miden el apoyo a los resultados del régimen (específico) o a sus principios (difuso).
+
+| Tipo de Apoyo | Variable | Descripción |Pregunta
+| :--- | :--- | :--- |
+| Apoyo Específico | `p12stgbsa` | Satisfacción con el funcionamiento de la democracia | ¿Que tan satisfecho se siente con el funcionamiento de la democracia?|
+| Apoyo Difuso | `p18sta` | Preferencia por la democracia como sistema (Churchill) |  La democracia puede tener problemas pero es el mejor sistema de gobierno|
+| Apoyo Difuso | `p18stb` | Rechazo a un gobierno no democrático |  No me importaría que un gobierno no democrático llegara al poder si resuelve los problemas|
+
+```{r}
+
+#| label: data-prep-viz
+# Crear la variable 'grupo_etario' a partir de 'edad'
+lb24_nm_recoded <- lb24_nm_recoded %>%
+  mutate(
+    grupo_etario = case_when(
+      edad >= 18 & edad <= 29 ~ "18-29 años",
+      edad >= 30 & edad <= 45 ~ "30-45 años",
+      edad >= 46 & edad <= 60 ~ "46-60 años",
+      edad > 60              ~ "Más de 60 años", # <-- CAMBIO: Se eliminó el espacio final
+      TRUE                   ~ NA_character_
+    )
+  ) %>%
+  # Esta parte ya es correcta y no necesita cambios
+  mutate(grupo_etario = factor(grupo_etario, levels = c(
+    "18-29 años",
+    "30-45 años",
+    "46-60 años",
+    "Más de 60 años"
+  )))
+```
+
+```{r}
+
+#| label: recode-education
+lb24_nm_recoded <- lb24_nm_recoded %>%
+  mutate(
+    # Crear la variable educativa final a partir de los 16 niveles de s11
+    nivel_educ_final = case_when(
+      s11 %in% c(
+        "Sin estudios", "1 ano", "2 anos", "3 anos", "4 anos", "5 anos",
+        "6 anos", "7 anos", "8 anos", "9 anos", "10 anos") ~ "Secundaria Incompleta o Menos",
+      s11 == "11 anos" ~ "Secundaria Completa",
+      s11 %in% c(
+        "Instituto superior/academias/formacion tecnica incompleta",
+        "Instituto superior/academias/formacion tecnica completa",
+        "Universitario incompleto",
+        "Universitario completo"
+      ) ~ "Superior (Téc. o Univ)",
+      TRUE ~ NA_character_) %>% 
+      # Convertir a factor ordenado para los gráficos
+      factor(levels = c(
+        "Secundaria Incompleta o Menos", 
+        "Secundaria Completa", 
+        "Superior (Téc. o Univ)"), ordered = TRUE))
+```
+
+
+
+```{r}
+
+#| label: create-survey-object
+
+lb24_nm_recoded_s<- lb24_nm_recoded %>% # Crear el objeto de encuesta ponderada con srvyr
+  filter(!is.na(wt)) %>%  # Se quitan los NA en el ponderador por seguridad
+  as_survey_design(weights = wt)
+
+```
+
+
+```{r}
+
+# Definir el vector con los nombres de las variables a graficar
+indicadores <- c("p22n", "p20st", "p18std", "p18stc", # Institucionales
+                 "p12stgbsa", "p18sta", "p18stb" )    # Específico/Difuso
+
+# Vector que mapea códigos de variables a títulos descriptivos
+titulos_indicadores <- c(
+  "p22n"      = "¿Puede haber democracia sin oposición política?",
+  "p20st"     = "¿Puede haber democracia sin partidos políticos?",
+  "p18std"    = "Deberíamos deshacernos de las elecc. y del Congreso. Los expertos deben tomar las decisiones por la gente",
+  "p18stc"    = "Está bien que el Presidente pase por encima de la ley si va a resolver los problemas",
+  "p12stgbsa" = "Satisfacción con el funcionamiento de la democracia",
+  "p18sta"    = "Preferencia por la democracia (Churchill)",
+  "p18stb"    = "No me importaría que un gobierno no democrático llegara al poder si resuelve los problemas"
+)
+
+```
+
+# Analisis
+
+Los datos revelan una fractura generacional significativa en el respaldo a las instituciones que garantizan el pluralismo. Resulta alarmante que el 54% de los peruanos entre 18 y 29 años considere que la democracia puede funcionar sin oposición política. Este grupo es el único donde una mayoría sostiene esta visión, la cual se invierte progresivamente con la edad, llegando a un 59% de rechazo entre los mayores de 60 años. Este patrón se repite en cuanto a los partidos políticos: una mayoría en todos los grupos de edad, excepto en el de mayor edad, los considera no esenciales para la democracia. Estos porcentajes sugieren que, para un segmento importante y joven de la ciudadanía, los conceptos de competencia y representación no son vistos como consustanciales al sistema democrático, sino como componentes opcionales.
+
+# La Tensión entre institucionalidad y Pragmatismo Autoritario
+
+El análisis de los porcentajes expone una profunda contradicción en el apoyo ciudadano al Estado de derecho. Si bien una amplia mayoría, que oscila entre el 75% y el 85% según el grupo etario, rechaza la idea de que "el Presidente pase por encima de la ley para resolver los problemas", esta adhesión a la institucionalidad se muestra superficial. Al cambiar el enfoque de la pregunta, una mayoría en todos los grupos de edad (entre el 51% y el 57%) afirma que "no le importaría que un gobierno no democrático llegara al poder si resuelve los problemas". El contraste entre estas dos posturas es el hallazgo central: el respeto a la ley es un ideal valorado, pero se subordina a un pragmatismo que legitima una solución autoritaria a cambio de eficacia. Esto denota un apoyo instrumental, y no de principios, a las normas democráticas.
+
+# La Brecha entre el Ideal y la Realidad Democrática
+
+Finalmente, los datos cuantifican la enorme distancia entre la valoración del sistema y la satisfacción con su desempeño. La insatisfacción es prácticamente un consenso nacional, alcanzando niveles cercanos al 90% en todos los segmentos de edad. En contraste, el respaldo a la democracia como "el mejor sistema de gobierno" es considerablemente más débil de lo que aparenta. El apoyo a esta afirmación (la "pregunta Churchill") apenas constituye una mayoría simple, moviéndose en un tibio rango del 47% al 59%. Este margen tan estrecho no representa un "apoyo robusto", sino una preferencia precaria que, combinada con la abrumadora insatisfacción, configura un escenario de alta vulnerabilidad para la estabilidad del régimen.
+
+```{r, fig.width=11, fig.height=3}
+#| label: generate-plots
+#| fig-cap: "Distribución de respuestas para los indicadores de apoyo a la democracia."
+#| fig-width: 12
+#| fig-height: 4
+
+for (indicador_actual in indicadores) {
+  
+  # --- CÁLCULO DE DATOS PARA BARRAS APILADAS ---
+  plot_data <- lb24_nm_recoded_s %>%
+    filter(!is.na(.data[[indicador_actual]]) & !is.na(grupo_etario) & !is.na(sexo)) %>%
+    group_by(grupo_etario, sexo, .data[[indicador_actual]]) %>%
+    summarise(n_ponderado = survey_total(na.rm = TRUE)) %>%
+    group_by(grupo_etario, .data[[indicador_actual]]) %>%
+    mutate(proporcion = n_ponderado / sum(n_ponderado)) %>%
+    ungroup() %>%
+    mutate(
+      !!indicador_actual := forcats::fct_relabel(
+        .f = .data[[indicador_actual]],
+        .fun = ~ stringr::str_wrap(.x, width = 25)
+      )
+    )
+
+  # --- AJUSTES EN ggplot PARA APILAR Y COLOREAR ---
+  
+  # Define tu paleta de colores. Asegúrate de que los nombres
+  # coincidan con los valores de tu variable 'sexo' (ej: "Hombre", "Mujer")
+  colores_sexo <- c("Hombre" = "#B07AA1", "Mujer" = "#EDC948")
+
+  p <- ggplot(plot_data, aes(
+      x = .data[[indicador_actual]],
+      y = proporcion,
+      fill = sexo
+    )) +
+    geom_col(position = "stack") +
+    
+    # --- CAMBIO CLAVE: AÑADE ESTA LÍNEA PARA PERSONALIZAR COLORES ---
+    scale_fill_manual(values = colores_sexo) +
+    
+    geom_text(
+      aes(label = scales::percent(proporcion, accuracy = 1)),
+      position = position_stack(vjust = 0.5),
+      size = 3.5
+    ) +
+    facet_wrap(~ grupo_etario, nrow = 1) +
+    scale_y_continuous(labels = scales::percent_format()) +
+    coord_flip() +
+    labs(
+      title = titulos_indicadores[indicador_actual],
+      subtitle = "Distribución de respuestas por sexo y grupo etario",
+      x = "Respuesta",
+      y = "Proporción",
+      fill = "Sexo"
+    ) +
+    theme_gray(base_size = 12) +
+    theme(
+      legend.position = "top",
+      axis.text.x = element_text(angle = 0, hjust = 1)
+    )
+    
+  print(p)
+}
+```
+
+```{r, dpi=600, fig.width=11, fig.height=5}
+
+#| label: generate-bar-charts
+#| fig-cap: "Distribución de respuestas por grupo etario."
+#| dpi: 600
+#| fig-width: 11
+#| fig-height: 6 # <-- Aumenté la altura para dar más espacio a las barras
+
+for (indicador_actual in indicadores) {
+  
+  # --- CÁLCULO PONDERADO CON srvyr ---
+  # La preparación de datos es muy similar
+  plot_data <- lb24_nm_recoded_s %>%
+    group_by(grupo_etario, .data[[indicador_actual]]) %>%
+    summarise(proporcion = survey_prop(na.rm = TRUE)) %>%
+    filter(!is.na(.data[[indicador_actual]]) & !is.na(grupo_etario)) %>%
+    ungroup() %>%
+    # Se mantiene el ajuste de texto para las etiquetas de respuesta (leyenda)
+    mutate(
+      !!indicador_actual := forcats::fct_relabel(
+        .f = .data[[indicador_actual]], 
+        .fun = ~ stringr::str_wrap(.x, width = 25)
+      )
+    )
+
+  # --- CÓDIGO DE ggplot PARA BARRAS AGRUPADAS ---
+  p <- ggplot(plot_data, aes(
+      x = grupo_etario, 
+      y = proporcion, 
+      fill = .data[[indicador_actual]]
+    )) +
+    
+    # --- CAMBIO 1: geom_col con position = "dodge" ---
+    geom_col(position = "dodge") +
+    
+    # --- CAMBIO 2: geom_text ajustado para barras agrupadas ---
+    # Coloca el porcentaje encima de cada barra
+    geom_text(
+      aes(label = scales::percent(proporcion, accuracy = 1)),
+      position = position_dodge(width = 0.9), # Alinea el texto con las barras
+      vjust = -0.5, # Mueve el texto un poco hacia arriba
+      size = 3.5
+    ) +
+    
+    # Formatear el eje Y como porcentaje y asegurar que haya espacio para el texto
+    scale_y_continuous(
+      labels = scales::percent_format(),
+      limits = c(0, max(plot_data$proporcion) * 1.15) # Añade 15% de espacio extra
+    ) +
+    
+    labs(
+      # El texto del título se ajustará automáticamente si es muy largo
+      title = stringr::str_wrap(titulos_indicadores[indicador_actual], width = 80),
+      subtitle = "Distribución de respuestas por grupo etario",
+      x = "Grupo Etario",
+      y = "Porcentaje de Respuestas",
+      fill = "Respuesta" # Título de la leyenda
+    ) +
+    theme_grey(base_size = 12) +
+    theme(
+      legend.position = "top",
+      plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+      plot.subtitle = element_text(size = 11, hjust = 0.5),
+      axis.text.x = element_text(angle = 0, hjust = 0.5) # Centra las etiquetas del eje X
+    )
+  
+  print(p)
+}
+```
+
+
+```{r}
+#| label: plot-by-education
+#| fig-cap: "Distribución de respuestas por nivel educativo."
+#| fig-width: 11
+#| fig-height: 4
+
+# Asegúrate de tener un color para cada categoría de "nivel_educ_final".
+mi_paleta_personalizada <- c("#003f5c", "#58508d", "#bc5090", "#ff6361", "#ffa600")
+
+for (indicador_actual in indicadores) {
+  
+  # La preparación de los datos no necesita cambios
+  plot_data <- lb24_nm_recoded_s %>%
+    filter(!is.na(nivel_educ_final) & !is.na(.data[[indicador_actual]])) %>%
+    group_by(nivel_educ_final, .data[[indicador_actual]]) %>%
+    summarise(proporcion = survey_prop()) %>%
+    # El ajuste de texto para las etiquetas del eje X se mantiene
+    mutate(
+      !!indicador_actual := forcats::fct_relabel(.f = .data[[indicador_actual]], .fun = ~ stringr::str_wrap(.x, width = 20))
+    )
+
+  p <- ggplot(plot_data, aes(x = .data[[indicador_actual]], y = proporcion, fill = nivel_educ_final)) +
+    
+    # --- CAMBIO 1: Usar position = "dodge" ---
+    geom_col(position = "dodge") +
+    
+    # --- CAMBIO 2: Ajustar geom_text para barras agrupadas ---
+    geom_text(
+      aes(label = scales::percent(proporcion, accuracy = 1)), 
+      position = position_dodge(width = 0.9), # Alinea el texto con cada barra
+      vjust = -0.5, # Mueve el texto hacia arriba
+      size = 4 # Ajusté el tamaño para mejor legibilidad
+    ) +
+    
+    # --- CAMBIO 3: Eliminar coord_flip() ---
+    # Ya no es necesario, queremos barras verticales
+    
+    # Formatear el eje Y y añadir espacio para las etiquetas
+    scale_y_continuous(
+      labels = scales::percent_format(),
+      limits = c(0, max(plot_data$proporcion) * 1.15) # Espacio extra del 15%
+    ) +
+    
+    labs(
+      # Ajuste automático del texto del título
+      title = stringr::str_wrap(titulos_indicadores[indicador_actual], width = 80),
+      subtitle = "Distribución de respuestas por nivel educativo",
+      x = "Respuesta", 
+      y = "Proporción", 
+      fill = "Nivel Educativo"
+    ) +
+    theme_gray(base_size = 12) +
+    theme(
+        legend.position = "top",
+        plot.title = element_text(face = "bold"),
+        # Rota las etiquetas del eje X si se superponen
+        axis.text.x = element_text(angle = 0, hjust = 1) 
+    ) +
+    
+    # Se mantiene tu paleta de colores personalizada
+    scale_fill_manual(values = mi_paleta_personalizada)
+  
+  print(p)
+}
+```
+
+# La calidad de la democracia: Perú en perspectiva latinoamericana
+
+
+```{r}
+gsod_data <- readxl::read_excel("D:\\OneDrive - Ridge point\\Bases de datos\\global_states_of_democray_datasets\\gsod_indices_v9.xlsx")
+```
+
+
+
+```{r}
+#| label: plot-time-series
+#| fig-cap: "Evolución de los Índices de Democracia: Perú vs. Promedio de las Américas (1975-2024)"
+#| fig-width: 12
+#| fig-height: 8
+
+# Cargar paquetes necesarios
+library(tidyverse)
+library(ggplot2)
+
+# --- PASO 1: Calcular el promedio regional para las Américas ---
+# Agrupamos por año y calculamos el promedio para cada atributo.
+promedio_americas <- gsod_data %>%
+  filter(region_name == "Americas") %>%
+  group_by(year) %>%
+  summarise(
+    Representation = mean(representation_est, na.rm = TRUE),
+    Rights = mean(rights_est, na.rm = TRUE),
+    `Rule of Law` = mean(rule_law_est, na.rm = TRUE),
+    Participation = mean(participation_est, na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  # Añadimos una columna para identificar que es el promedio regional
+  mutate(entidad = "Promedio Américas")
+
+# --- PASO 2: Preparar los datos de Perú ---
+datos_peru <- gsod_data %>%
+  filter(country_name == "Peru") %>%
+  select(
+    year,
+    Representation = representation_est,
+    Rights = rights_est,
+    `Rule of Law` = rule_law_est,
+    Participation = participation_est
+  ) %>%
+  mutate(entidad = "Perú")
+
+# --- PASO 3: Unir y transformar los datos para graficar ---
+plot_data_ts <- bind_rows(promedio_americas, datos_peru) %>%
+  # Convertimos a formato largo para que ggplot pueda mapear cada atributo a un panel
+  pivot_longer(
+    cols = c("Representation", "Rights", "Rule of Law", "Participation"),
+    names_to = "atributo",
+    values_to = "puntaje"
+  ) %>%
+  # Convertimos 'atributo' a factor para controlar el orden en el gráfico
+  mutate(atributo = factor(atributo, levels = c("Representation", "Rights", "Rule of Law", "Participation")))
+
+# --- PASO 4: Crear el gráfico ---
+ggplot(plot_data_ts, aes(x = year, y = puntaje, color = entidad, linetype = entidad)) +
+  geom_line(linewidth = 1.1) +
+  # Facet_wrap crea un panel separado para cada atributo, facilitando la comparación
+  facet_wrap(~atributo, ncol = 2) +
+  # Estética y etiquetas
+  scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(accuracy = 1)) +
+  scale_color_manual(values = c("Perú" = "#bc5090", "Promedio Américas" = "#58508d")) +
+  scale_linetype_manual(values = c("Perú" = "solid", "Promedio Américas" = "dashed")) +
+  labs(
+    title = "Evolución de la Calidad Democrática: Perú vs. Promedio Regional",
+    subtitle = "Comparación de los cuatro atributos principales del GSoD (1975-2024)",
+    x = "Año",
+    y = "Nivel del Índice (0 a 1)",
+    color = "Entidad",
+    linetype = "Entidad"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "top",
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5),
+    strip.text = element_text(face = "bold", size = 12)
+  )
+```
+
+
+```{r}
+#| label: plot-time-series-subattributes
+#| fig-cap: "Evolución de Indicadores Clave: Perú vs. Promedio de las Américas (1975-2024)"
+#| fig-width: 12
+#| fig-height: 8
+
+# Cargar paquetes necesarios
+library(tidyverse)
+library(ggplot2)
+
+# --- PASO 1: Calcular el promedio regional para los subatributos ---
+promedio_americas_sub <- gsod_data %>%
+  filter(region_name == "Americas") %>%
+  group_by(year) %>%
+  summarise(
+    `Elecciones Creíbles` = mean(cred_elect_est, na.rm = TRUE),
+    `Partidos Políticos Libres` = mean(free_parties_est, na.rm = TRUE),
+    `Compromiso Cívico` = mean(civic_engage_est, na.rm = TRUE),
+    `Participación Electoral` = mean(elect_part_est, na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  mutate(entidad = "Promedio Américas")
+
+# --- PASO 2: Preparar los datos de Perú para los subatributos ---
+datos_peru_sub <- gsod_data %>%
+  filter(country_name == "Peru") %>%
+  select(
+    year,
+    `Elecciones Creíbles` = cred_elect_est,
+    `Partidos Políticos Libres` = free_parties_est,
+    `Compromiso Cívico` = civic_engage_est,
+    `Participación Electoral` = elect_part_est
+  ) %>%
+  mutate(entidad = "Perú")
+
+# --- PASO 3: Unir y transformar los datos para graficar ---
+plot_data_ts_sub <- bind_rows(promedio_americas_sub, datos_peru_sub) %>%
+  pivot_longer(
+    cols = -c(year, entidad),
+    names_to = "subatributo",
+    values_to = "puntaje"
+  ) %>%
+  # Aseguramos un orden lógico de los paneles en el gráfico
+  mutate(subatributo = factor(subatributo, levels = c(
+    "Elecciones Creíbles", "Partidos Políticos Libres", 
+    "Participación Electoral", "Compromiso Cívico"
+  )))
+
+# --- PASO 4: Crear el gráfico ---
+ggplot(plot_data_ts_sub, aes(x = year, y = puntaje, color = entidad, linetype = entidad)) +
+  geom_line(linewidth = 1.1) +
+  facet_wrap(~subatributo, ncol = 2) +
+  scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(accuracy = 1)) +
+  scale_color_manual(values = c("Perú" = "#bc5090", "Promedio Américas" = "#58508d")) +
+  scale_linetype_manual(values = c("Perú" = "solid", "Promedio Américas" = "dashed")) +
+  labs(
+    title = "Evolución de Componentes de Participación y Representación",
+    subtitle = "Comparación de subatributos del GSoD para Perú vs. Promedio Regional (1975-2024)",
+    x = "Año",
+    y = "Nivel del Índice (0 a 1)",
+    color = "Entidad",
+    linetype = "Entidad"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "top",
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5),
+    strip.text = element_text(face = "bold", size = 12)
+  )
+```
+
+
+```{r}
+#| label: plot-scatter-comparison
+#| fig-cap: "Desempeño Democrático en las Américas (2024): Representación vs. Participación"
+#| fig-width: 9
+#| fig-height: 9
+
+# Cargar paquetes necesarios
+library(tidyverse)
+library(ggplot2)
+library(ggrepel) # Para etiquetas de texto que no se solapen
+
+# --- PASO 1: Preparar los datos del último año (2024) ---
+datos_2024 <- gsod_data %>%
+  # Filtramos para la región y el año de interés
+  filter(region_name == "Americas", year == 2024) %>%
+  # Excluimos a Norteamérica para un enfoque en América Latina y el Caribe
+  filter(!subregion_name %in% c("Northern America")) %>%
+  select(
+    pais = country_name,
+    representacion = representation_est,
+    participacion = participation_est
+  ) %>%
+  # Quitamos filas sin datos en nuestras variables de interés
+  drop_na(representacion, participacion)
+
+# --- PASO 2: Calcular los promedios regionales ---
+promedios_reg <- datos_2024 %>%
+  summarise(
+    promedio_rep = mean(representacion, na.rm = TRUE),
+    promedio_par = mean(participacion, na.rm = TRUE)
+  )
+
+# --- PASO 3: Crear el gráfico ---
+ggplot(datos_2024, aes(x = representacion, y = participacion)) +
+  # Líneas de promedio que dividen el gráfico en cuatro cuadrantes
+  geom_vline(xintercept = promedios_reg$promedio_rep, linetype = "dashed", color = "gray50") +
+  geom_hline(yintercept = promedios_reg$promedio_par, linetype = "dashed", color = "gray50") +
+  
+  # Puntos para cada país, con un color especial para Perú
+  geom_point(aes(color = (pais == "Peru")), size = 5, alpha = 0.7) +
+  scale_color_manual(values = c("TRUE" = "#51B364", "FALSE" = "#FF684C"), guide = "none") +
+  
+  # Etiquetas de texto para cada país, usando ggrepel para evitar solapamiento
+  geom_text_repel(aes(label = pais), size = 4.5, box.padding = 0.5) +
+
+  # Escalas y etiquetas
+  scale_x_continuous(limits = c(0, 1), labels = scales::percent_format()) +
+  scale_y_continuous(limits = c(0, 1), labels = scales::percent_format()) +
+  labs(
+    title = "Panorama de la Democracia en América Latina y el Caribe (2024)",
+    subtitle = "Análisis comparativo de los niveles de Representación y Participación",
+    x = "Nivel de representación",
+    y = "Nivel de participación"
+  ) +
+  theme_grey(base_size = 14) +
+   theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5)
+  )
+```
+
+
+
+```{r}
+#| label: plot-time-series-electoral-participation
+#| fig-cap: "Evolución de Indicadores de Participación Electoral: Perú vs. Promedio Regional"
+#| fig-width: 14
+#| fig-height: 9
+
+# Cargar paquetes necesarios
+library(tidyverse)
+library(ggplot2)
+library(ggrepel)
+
+# --- PASO 1: Selección de Indicadores y Preparación de Datos ---
+
+# Lista de indicadores seleccionados
+indicadores_electorales <- c(
+  `Participación Electoral (Turnout)` = "v_43_01",
+  `Sufragio Inclusivo` = "v_12_01",
+  `Calidad del Padrón Electoral` = "v_12_02",
+  `Elecciones Multipartidistas` = "v_13_04"
+)
+
+# Calcular promedios regionales
+promedio_americas_electoral <- gsod_data %>%
+  filter(region_name == "Americas") %>%
+  group_by(year) %>%
+  summarise(across(all_of(indicadores_electorales), ~ mean(.x, na.rm = TRUE))) %>%
+  ungroup() %>%
+  mutate(entidad = "Promedio Regional")
+
+# Preparar datos de Perú
+datos_peru_electoral <- gsod_data %>%
+  filter(country_name == "Peru") %>%
+  select(year, all_of(indicadores_electorales)) %>%
+  mutate(entidad = "Perú")
+
+# Unir y transformar
+plot_data_electoral <- bind_rows(promedio_americas_electoral, datos_peru_electoral) %>%
+  pivot_longer(
+    cols = -c(year, entidad),
+    names_to = "indicador",
+    values_to = "puntaje"
+  ) %>%
+  drop_na(puntaje) %>%
+  mutate(indicador = factor(indicador, levels = names(indicadores_electorales)))
+
+# --- PASO 2: Preparar datos para etiquetas directas ---
+direct_labels_electoral <- plot_data_electoral %>%
+  filter(year == max(year))
+
+# --- PASO 3: Crear el Gráfico ---
+ggplot(plot_data_electoral, aes(x = year, y = puntaje, color = entidad)) +
+  
+  # Contexto histórico (1992-2000)
+  geom_rect(
+    aes(xmin = 1992, xmax = 2000, ymin = -Inf, ymax = Inf),
+    fill = "grey90", alpha = 0.05, color = NA
+  ) +
+  
+  # Líneas de tendencia
+  geom_line(linewidth = 1.2) +
+  
+  # Facetas para cada indicador
+  facet_wrap(~indicador, ncol = 2) +
+  
+  # Etiquetas directas
+  geom_text_repel(
+    data = direct_labels_electoral,
+    aes(label = entidad),
+    fontface = "bold", size = 4.5, nudge_x = 2,
+    direction = "y", hjust = 0, segment.color = NA
+  ) +
+  
+  # Estética y configuración
+  scale_color_manual(values = c("Perú" = "#bc5090", "Promedio Américas" = "#58508d")) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_x_continuous(breaks = seq(1980, 2020, 10), expand = expansion(add = c(0, 8))) +
+  labs(
+    title = "Diagnóstico de la Participación Electoral en Perú",
+    subtitle = "Comparación de la trayectoria de indicadores clave frente al promedio regional (1975-2024)",
+    x = "Año",
+    y = "Nivel del Indicador"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold", size = 20, hjust = 0.5),
+    plot.subtitle = element_text(size = 14, hjust = 0.5, margin = margin(b = 15)),
+    strip.text = element_text(face = "bold", size = 12, hjust = 0),
+    panel.grid.minor = element_blank(),
+    panel.spacing = unit(1.5, "lines")
+  )
+```
+
+```{r}
+# Leer el archivo y filtrar los datos
+ert <- read_excel("D:\\OneDrive - Ridge point\\Bases de datos\\vdem_datasets\\ert_vdem.xlsx") %>%
+  filter(
+    country_name == "Peru",
+    between(year, 1980, 2025)
+  )
+```
+
+
+```{r}
+# Cargar las bibliotecas necesarias para gráficos y manipulación de datos
+library(ggplot2)
+library(dplyr)
+
+# Suponiendo que tu dataframe 'ert' ya está cargado y filtrado
+# Vamos a crear una nueva columna con la descripción del tipo de régimen
+# basado en el codebook (página 7).
+
+ert_peru <- ert %>%
+  mutate(regime_type_desc = case_when(
+    v2x_regime == 0 ~ "Autocracia Cerrada",
+    v2x_regime == 1 ~ "Autocracia Electoral",
+    v2x_regime == 2 ~ "Democracia Electoral",
+    v2x_regime == 3 ~ "Democracia Liberal",
+    TRUE ~ "No definido"
+  )) %>%
+  # Convertimos la nueva columna a un factor para ordenar la leyenda
+  mutate(regime_type_desc = factor(regime_type_desc, levels = c(
+    "Autocracia Cerrada", 
+    "Autocracia Electoral", 
+    "Democracia Electoral", 
+    "Democracia Liberal"
+  )))
+```
+
+```{r}
+# Cargar librerías si no lo has hecho
+library(ggplot2)
+library(dplyr)
+
+# El dataframe ert_peru ya debería tener la columna 'regime_type_desc'
+# Si no, ejecuta el código de preparación de la respuesta anterior
+
+ggplot(ert_peru, aes(x = year)) +
+  # Capa de fondo con el tipo de régimen usando geom_col
+  geom_col(aes(y = 1, fill = regime_type_desc), width = 1, alpha = 0.6) +
+  
+  # Línea del Índice de Democracia superpuesta
+  # Usamos 'y = v2x_polyarchy' que está en una escala de 0 a 1
+  geom_line(aes(y = v2x_polyarchy), color = "black", size = 1.2) +
+  
+  # Títulos, etiquetas y personalización de colores
+  labs(
+    title = "Análisis Temporal Combinado de la Democracia en Perú",
+    subtitle = "Índice de Democracia (línea negra) sobre Tipo de Régimen (fondo de color)",
+    x = "Año",
+    y = "Índice de Democracia Electoral"
+  ) +
+  scale_fill_manual(
+    name = "Tipo de Régimen",
+    values = c(
+      "Autocracia Cerrada" = "#d7191c",
+      "Autocracia Electoral" = "#fdae61",
+      "Democracia Electoral" = "#abd9e9",
+      "Democracia Liberal" = "#2c7bb6"
+    )
+  ) +
+  theme_grey() +
+  # Aseguramos que el eje Y vaya de 0 a 1 para ambas capas
+  coord_cartesian(ylim = c(0, 1))
+```
+
+
+
+
+
+
+
 
 
