@@ -13,6 +13,8 @@ format:
      code-fold: true
      
 ---
+# Preparativos
+
 
 ```{r}
 #| label: setup
@@ -28,5 +30,5 @@ knitr::opts_knit$set(
   dpi        = 600)      # resolución de las figuras
   
 ```
-```
+
 
